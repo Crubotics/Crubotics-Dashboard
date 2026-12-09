@@ -281,6 +281,26 @@
   .team-btn.active{ background:var(--orange); color:var(--navy-deep); font-weight:600; }
   .my-tasks-row{ display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:14px; }
   .my-tasks-row > div{ flex:1; min-width:160px; }
+
+  /* Notifications + email (added Dec 2026) */
+  #meSelect{ width:auto; max-width:190px; font-size:11px; padding:7px 8px; }
+  #bellBtn{ position:relative; font-size:14px; padding:6px 12px; }
+  #bellBtn .badge{ position:absolute; top:-7px; right:-7px; background:var(--danger); color:#fff; font-family:'IBM Plex Mono',monospace; font-size:10px; min-width:18px; height:18px; line-height:18px; border-radius:9px; padding:0 5px; text-align:center; }
+  .modal-box.wide{ width:min(520px, calc(100vw - 32px)); max-height:80vh; overflow-y:auto; }
+  .notif{ padding:10px 0; border-bottom:1px solid var(--grid-line); font-size:13px; }
+  .notif:last-child{ border-bottom:none; }
+  .notif .nmeta{ font-size:10px; color:var(--line-dim); font-family:'IBM Plex Mono',monospace; margin-top:3px; }
+  .notif .new{ color:var(--orange); font-family:'IBM Plex Mono',monospace; font-size:10px; margin-right:6px; }
+  .mail-card{ border-left:3px solid var(--orange); }
+  .mail-card .mail-link{ display:inline-block; background:var(--orange); color:var(--navy-deep); padding:8px 14px; font-weight:600; font-size:12px; letter-spacing:0.04em; text-transform:uppercase; text-decoration:none; }
+  .mail-card textarea{ font-family:'IBM Plex Mono',monospace; font-size:11px; margin-top:10px; }
+  .warn{ color:var(--amber); font-size:12px; margin:6px 0; }
+  .m-email{ color:var(--teal); font-size:11px; }
+  .m-email.missing{ color:var(--line-dim); font-style:italic; }
+  .email-edit{ display:flex; gap:6px; margin-top:4px; }
+  .email-edit input{ padding:4px 6px; font-size:12px; }
+  .member-form input{ min-width:120px; }
+  @media (max-width:600px){ .titleblock{ padding:14px 16px; } .content{ padding:16px 16px 0 16px; } .tabs{ padding:0 16px; } }
 </style>
 </head>
 <body>
@@ -293,13 +313,15 @@
   <div class="tb-right mono">
     <div class="tb-cell"><span class="label">Sheet</span><span class="val" id="sheetLabel">OVERVIEW</span></div>
     <div class="tb-cell"><span class="label">Date</span><span class="val" id="todayLabel">--</span></div>
-    <div class="tb-cell"><span class="label">Rev</span><span class="val">A</span></div>
+    <div class="tb-cell"><span class="label">Rev</span><span class="val">B</span></div>
   </div>
   <div class="tb-controls" style="display:flex; gap:10px; align-items:center;">
     <div class="team-toggle" id="teamToggle">
       <button class="team-btn active" data-team="ranger">Ranger</button>
       <button class="team-btn" data-team="navigator">Navigator</button>
     </div>
+    <select id="meSelect" title="Who is using this device? Used for your notifications."></select>
+    <button class="ghost" id="bellBtn" title="Notifications">&#128276;<span class="badge" id="bellCount" hidden>0</span></button>
     <button class="ghost" id="captainBtn">&#128274; Captain Mode: Locked</button>
   </div>
 </div>
@@ -332,6 +354,13 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="notifModal" style="display:none;">
+  <div class="modal-box wide">
+    <h3 style="display:flex;justify-content:space-between;align-items:center;">Notifications <button class="ghost small" id="notifClose">Close</button></h3>
+    <div id="notifBody"></div>
+  </div>
+</div>
+
 <script>
 /* ===================== STORAGE HELPERS ===================== */
 const TEAMS = [
@@ -342,11 +371,14 @@ let currentTeam = 'ranger';
 
 const KEYS = {
   events:'events', roles:'roles', tasks:'tasks', docs:'docs', announcements:'announcements',
-  settings:'settings', attendance:'attendance', inventory:'inventory', unassigned:'unassigned_roster'
+  settings:'settings', attendance:'attendance', inventory:'inventory', unassigned:'unassigned_roster',
+  notifications:'notifications'
 };
 function teamKey(base){ return currentTeam + ':' + base; }
 
-let DATA = { events:[], roles:null, allTeamRoles:{ranger:null, navigator:null}, tasks:[], docs:[], announcements:[], settings:{pin:null}, attendance:{}, inventory:[], unassigned:[] };
+let DATA = { events:[], roles:null, allTeamRoles:{ranger:null, navigator:null}, tasks:[], docs:[], announcements:[], settings:{pin:null}, attendance:{}, inventory:[], unassigned:[], notifications:[] };
+let mailTask = null;        // task whose email notice card is showing on the Tasks tab
+let editingEmail = null;    // "group:memberId" whose email is being edited on the Roles tab
 let captainUnlocked = false;
 let currentAttDate = new Date().toISOString().slice(0,10);
 let myTasksFilter = '';
@@ -366,12 +398,14 @@ function defaultRoles(){
 }
 
 async function loadAll(){
-  const [ev, rrl, nrl, tk, dc, an, st, at, iv, un] = await Promise.all([
+  const [ev, rrl, nrl, tk, dc, an, st, at, iv, un, nt] = await Promise.all([
     safeGet(teamKey(KEYS.events)),
     safeGet('ranger:'+KEYS.roles), safeGet('navigator:'+KEYS.roles),
     safeGet(teamKey(KEYS.tasks)), safeGet(teamKey(KEYS.docs)), safeGet(teamKey(KEYS.announcements)),
-    safeGet(KEYS.settings), safeGet(KEYS.attendance), safeGet(teamKey(KEYS.inventory)), safeGet(KEYS.unassigned)
+    safeGet(KEYS.settings), safeGet(KEYS.attendance), safeGet(teamKey(KEYS.inventory)), safeGet(KEYS.unassigned),
+    safeGet(teamKey(KEYS.notifications))
   ]);
+  DATA.notifications = parseList(nt);
   DATA.events = ev ? JSON.parse(ev.value) : [];
   DATA.allTeamRoles = {
     ranger: rrl ? JSON.parse(rrl.value) : defaultRoles(),
@@ -388,6 +422,141 @@ async function loadAll(){
   DATA.unassigned = un ? JSON.parse(un.value) : [];
 }
 function saveUnassigned(){ return saveKey(KEYS.unassigned, DATA.unassigned); }
+
+/* ===================== PEOPLE, OFFICERS, NOTIFICATIONS, EMAIL (added Dec 2026) ===================== */
+function parseList(rec){
+  if(!rec) return [];
+  try{ const v = typeof rec.value === 'string' ? JSON.parse(rec.value) : rec.value; return Array.isArray(v) ? v : []; }
+  catch(e){ return []; }
+}
+const LS = {
+  get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+};
+const OFFICER_ROLE_RE = /\b(CEO|COO|CFO)\b/i;
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
+function norm(s){ return (s||'').trim().toLowerCase(); }
+function myName(){ return LS.get('dash:me') || ''; }
+
+// Every person record (unassigned pool + both teams), as the live object so email edits stick.
+function allPersonRecords(){
+  const out = [];
+  DATA.unassigned.forEach(m=> out.push({ rec:m, group:'unassigned', team:null }));
+  TEAMS.forEach(t=>{
+    const roles = (DATA.allTeamRoles && DATA.allTeamRoles[t.id]) || {};
+    SUBTEAMS.forEach(s=> (roles[s.id]||[]).forEach(m=> out.push({ rec:m, group:s.id, team:t.id })));
+  });
+  return out;
+}
+function emailFor(name){
+  const n = norm(name); if(!n) return '';
+  const hits = allPersonRecords().filter(p=> norm(p.rec.name)===n && p.rec.email);
+  const best = hits.find(p=>p.team===currentTeam) || hits[0];
+  return best ? best.rec.email : '';
+}
+function uniqueNames(){
+  const seen = new Map();
+  allPersonRecords().forEach(p=>{ const n = norm(p.rec.name); if(n && !seen.has(n)) seen.set(n, p.rec.name.trim()); });
+  return Array.from(seen.values()).sort((a,b)=>a.localeCompare(b));
+}
+// Officers for the selected team: everyone in the Officers group, plus anyone whose role says CEO, COO or CFO.
+function teamOfficers(){
+  const roles = DATA.roles || {};
+  const names = new Map();
+  (roles.officers||[]).forEach(m=> names.set(norm(m.name), m.name.trim()));
+  SUBTEAMS.forEach(s=> (roles[s.id]||[]).forEach(m=>{ if(OFFICER_ROLE_RE.test(m.role||'')) names.set(norm(m.name), m.name.trim()); }));
+  return Array.from(names.values());
+}
+function isOfficer(name){ const n = norm(name); return !!n && teamOfficers().some(o=>norm(o)===n); }
+
+async function pushNotif(n){
+  // Re-read before appending so two people saving at once don't erase each other's notices.
+  const latest = await safeGet(teamKey(KEYS.notifications));
+  const list = latest ? parseList(latest) : DATA.notifications.slice();
+  list.push(Object.assign({ id:uid(), ts:Date.now() }, n));
+  while(list.length > 300) list.shift();
+  DATA.notifications = list;
+  await saveKey(teamKey(KEYS.notifications), list);
+  updateBell();
+}
+function myNotifs(){
+  const me = norm(myName()); if(!me) return [];
+  const officer = isOfficer(me);
+  return DATA.notifications
+    .filter(n => (n.to||[]).includes(me) || (n.officers && officer))
+    .sort((a,b)=>b.ts-a.ts);
+}
+function seenKey(){ return 'dash:seen:' + currentTeam + ':' + norm(myName()); }
+function updateBell(){
+  const badge = document.getElementById('bellCount');
+  if(!badge) return;
+  const seen = Number(LS.get(seenKey())||0);
+  const count = myNotifs().filter(n=>n.ts > seen).length;
+  badge.textContent = count > 99 ? '99+' : String(count);
+  badge.hidden = count === 0;
+}
+function renderMeSelect(){
+  const sel = document.getElementById('meSelect');
+  if(!sel) return;
+  const me = myName();
+  const names = uniqueNames();
+  if(me && !names.some(n=>norm(n)===norm(me))) names.unshift(me);
+  sel.innerHTML = '<option value="">Who are you?</option>' +
+    names.map(n=>`<option value="${escapeHtml(n)}" ${norm(n)===norm(me)?'selected':''}>${escapeHtml(n)}${isOfficer(n)?' ★':''}</option>`).join('');
+}
+function openNotifs(){
+  const body = document.getElementById('notifBody');
+  const me = myName();
+  if(!me){
+    body.innerHTML = '<div class="empty">Pick your name from the "Who are you?" menu at the top to see your notifications. This device will remember you.</div>';
+  } else {
+    const seen = Number(LS.get(seenKey())||0);
+    const list = myNotifs();
+    const officer = isOfficer(me);
+    body.innerHTML = `<div style="font-size:11px;color:var(--line-dim);margin-bottom:8px;">Team ${escapeHtml((TEAMS.find(t=>t.id===currentTeam)||{}).label||'')} &middot; showing for ${escapeHtml(me)}${officer?' (officer: you see every assignment)':''}</div>` +
+      (list.length ? list.slice(0,60).map(n=>`
+        <div class="notif">${n.ts>seen?'<span class="new">NEW</span>':''}${escapeHtml(n.text)}
+          <div class="nmeta">${new Date(n.ts).toLocaleString()}</div>
+        </div>`).join('') : '<div class="empty">Nothing yet.</div>');
+    LS.set(seenKey(), String(Date.now()));
+  }
+  document.getElementById('notifModal').style.display = 'flex';
+  updateBell();
+}
+
+function buildTaskEmail(t){
+  const teamLabel = (TEAMS.find(x=>x.id===currentTeam)||{}).label || '';
+  const assigneeEmail = emailFor(t.assignee);
+  const to = assigneeEmail && EMAIL_RE.test(assigneeEmail) ? [assigneeEmail] : [];
+  const officers = teamOfficers();
+  const cc = officers.map(emailFor).filter(e=> e && EMAIL_RE.test(e) && !to.includes(e));
+  const missingOfficers = officers.filter(o=>!emailFor(o));
+  const sub = SUBTEAMS.find(s=>s.id===t.subteam);
+  const subject = `[Team ${teamLabel}] New task: ${t.title}`;
+  const body = `Hi ${t.assignee},\n\nYou've been assigned a task on the Team ${teamLabel} dashboard:\n\n` +
+    `Task: ${t.title}\nSubteam: ${sub?sub.label:''}\nDue: ${t.due? fmtDate(t.due) : 'no due date'}\n\n` +
+    `Open the dashboard's Tasks tab to update its status when you start and when it's done.\n`;
+  const href = 'mailto:' + to.join(',') + '?' +
+    (cc.length ? 'cc=' + cc.join(',') + '&' : '') +
+    'subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  return { href, to, cc, subject, body, assigneeMissing: !to.length, missingOfficers, officers };
+}
+function renderMailCard(){
+  if(!mailTask) return '';
+  const m = buildTaskEmail(mailTask);
+  const plain = `To: ${m.to.join(', ')}\nCc: ${m.cc.join(', ')}\nSubject: ${m.subject}\n\n${m.body}`;
+  return `
+  <div class="card mail-card"><div class="bl"></div><div class="br"></div>
+    <h3>Email notice: ${escapeHtml(mailTask.title)} <button class="ghost small" id="mailDismiss">Done</button></h3>
+    ${m.assigneeMissing ? `<div class="warn">No email on file for ${escapeHtml(mailTask.assignee)}. Add it on the Roles tab.</div>` : ''}
+    ${!m.officers.length ? '<div class="warn">No officers listed for this team yet. Add CEO, COO and CFO to the Officers group on the Roles tab.</div>' :
+      (m.missingOfficers.length ? `<div class="warn">No email on file for officer(s): ${m.missingOfficers.map(escapeHtml).join(', ')}. Add it on the Roles tab.</div>` : '')}
+    <div style="font-size:12px;color:var(--line-dim);margin-bottom:10px;">Opens a ready-to-send email in your mail app${m.cc.length?', with officers CC’d':''}. You still click Send.</div>
+    <a class="mail-link" href="${escapeHtml(m.href)}" target="_blank" rel="noopener">&#9993; Open email</a>
+    <button class="ghost small" id="mailCopy" style="margin-left:6px;">Copy text instead</button>
+    <textarea id="mailText" rows="7" readonly>${escapeHtml(plain)}</textarea>
+  </div>`;
+}
 
 /* PASTE your Google Apps Script Web App URL below (ends in /exec) */
 const SHEETS_API_URL = 'https://script.google.com/macros/s/AKfycbw-vBjS8e0N3oQ1tSgP_pTjKbvQcW32w8RAspqVh_r2Ol_dFHy_5ncnXmcX3JULYO0AkA/exec';
@@ -488,6 +657,8 @@ function render(tab){
   else if(tab==='docs') c.innerHTML = renderDocs();
   else if(tab==='announcements') c.innerHTML = renderAnnouncements();
   attachHandlers(tab);
+  renderMeSelect();
+  updateBell();
 }
 
 /* ===================== OVERVIEW ===================== */
@@ -644,7 +815,7 @@ function renderRoles(){
     <div class="member-list">
       ${DATA.unassigned.length ? DATA.unassigned.map(m=>`
         <div class="member">
-          <div><div class="m-name">${escapeHtml(m.name)} ${m.clubOnly? '<span class="subteam-tag" style="opacity:0.75;">Club Only</span>':''}</div><div class="m-role">${escapeHtml(m.notes||'')}</div></div>
+          <div><div class="m-name">${escapeHtml(m.name)} ${m.clubOnly? '<span class="subteam-tag" style="opacity:0.75;">Club Only</span>':''}</div><div class="m-role">${escapeHtml(m.notes||'')}</div>${emailLine('unassigned', m)}</div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <button type="button" class="ghost small" data-toggle-clubonly="${m.id}">${m.clubOnly? 'Unmark Club Only':'Mark Club Only'}</button>
             ${!m.clubOnly ? `
@@ -661,18 +832,21 @@ function renderRoles(){
     <form id="addUnassignedForm" style="margin-top:12px;display:flex;gap:6px;">
       <input type="text" name="name" placeholder="Name" required style="flex:1;">
       <input type="text" name="notes" placeholder="Grade / notes (optional)" style="flex:1;">
+      <input type="email" name="email" placeholder="School email (optional)" style="flex:1;">
       <button type="submit" class="small">Add to pool</button>
     </form>
+    <div style="margin-top:8px;font-size:11px;color:var(--line-dim);">Emails are used for task notices. Anyone with the dashboard link can see them, so use school addresses only.</div>
   </div>
 
   <div class="grid2" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));">
     ${SUBTEAMS.map(s=>`
       <div class="card role-col" data-role-col="${s.id}"><div class="bl"></div><div class="br"></div>
         <h4><span class="subteam-tag subteam-${s.id}">${s.label}</span></h4>
+        ${s.id==='officers' ? '<div style="margin-bottom:6px;font-size:11px;color:var(--line-dim);">CEO, COO and CFO. Officers are notified of every task assignment and every task marked Done on this team.</div>' : ''}
         <div class="member-list">
           ${DATA.roles[s.id] && DATA.roles[s.id].length ? DATA.roles[s.id].map(m=>`
             <div class="member">
-              <div><div class="m-name">${escapeHtml(m.name)}</div><div class="m-role">${escapeHtml(m.role)}</div></div>
+              <div><div class="m-name">${escapeHtml(m.name)}${(s.id==='officers'||OFFICER_ROLE_RE.test(m.role||''))?' <span class="pin" title="Officer">&#9733;</span>':''}</div><div class="m-role">${escapeHtml(m.role)}</div>${emailLine(s.id, m)}</div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <select data-move-select="${s.id}:${m.id}">
                   <option value="">Move to…</option>
@@ -683,9 +857,10 @@ function renderRoles(){
               </div>
             </div>`).join('') : '<div class="empty">No members added yet.</div>'}
         </div>
-        <form class="member-form" data-subteam="${s.id}" style="margin-top:12px;display:flex;gap:6px;">
+        <form class="member-form" data-subteam="${s.id}" style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap;">
           <input type="text" name="name" placeholder="Name" required style="flex:1;">
-          <input type="text" name="role" placeholder="Role (e.g. Lead, Member)" required style="flex:1;">
+          <input type="text" name="role" placeholder="${s.id==='officers'?'CEO, COO or CFO':'Role (e.g. Lead, Member)'}" required style="flex:1;">
+          <input type="email" name="email" placeholder="School email (optional)" style="flex:1;">
           <button type="submit" class="small">Add</button>
         </form>
       </div>
@@ -694,17 +869,31 @@ function renderRoles(){
   `;
 }
 
+function emailLine(group, m){
+  const key = group + ':' + m.id;
+  if(editingEmail === key){
+    return `<form class="email-edit" data-email-form="${escapeHtml(key)}">
+      <input type="email" name="email" value="${escapeHtml(m.email||'')}" placeholder="name@school.org">
+      <button type="submit" class="small">Save</button>
+      <button type="button" class="ghost small" data-email-cancel="1">Cancel</button>
+    </form>`;
+  }
+  return `<div>${m.email ? `<span class="m-email">${escapeHtml(m.email)}</span>` : '<span class="m-email missing">no email</span>'}
+    <button type="button" class="ghost small" data-email-edit="${escapeHtml(key)}" style="padding:1px 6px;margin-left:4px;">${m.email?'Edit':'Add'} email</button></div>`;
+}
+
 /* ===================== TASKS ===================== */
 function renderTasks(){
   const statuses = [['todo','To Do'],['doing','In Progress'],['done','Done']];
   return `
+  ${renderMailCard()}
   <div class="card"><div class="bl"></div><div class="br"></div>
     <h3>New Task</h3>
     <form id="taskForm">
       <div class="form-row">
         <div><label>Title</label><input type="text" name="title" required placeholder="e.g. Wire drivetrain motors"></div>
         <div><label>Subteam</label><select name="subteam" required>${subteamOptions()}</select></div>
-        <div><label>Assignee</label><input type="text" name="assignee" placeholder="Optional"></div>
+        <div><label>Assignee</label><input type="text" name="assignee" list="assigneeList" placeholder="Start typing a name"><datalist id="assigneeList">${uniqueNames().map(n=>`<option value="${escapeHtml(n)}"></option>`).join('')}</datalist></div>
         <div><label>Due date</label><input type="date" name="due"></div>
       </div>
       <div class="form-actions"><button type="submit">Add Task</button></div>
@@ -750,7 +939,7 @@ function renderKanbanTasks(filter, assigneeFilter){
         <div>${escapeHtml(t.title)}</div>
         <div class="kmeta">
           <span>${subteamTagHtml(t.subteam)} ${t.assignee? '&middot; '+escapeHtml(t.assignee):''}</span>
-          ${delButton('del-task', t.id)}
+          <span style="display:flex;gap:4px;align-items:center;">${t.assignee? `<button class="ghost small" data-mail-task="${t.id}" title="Email the assignee and officers" style="padding:1px 6px;">&#9993;</button>`:''}${delButton('del-task', t.id)}</span>
         </div>
         <div class="kmeta" style="margin-top:4px;">
           <span>${t.due? 'Due '+fmtDate(t.due) : ''}</span>
@@ -993,8 +1182,33 @@ function attachHandlers(tab){
         const fd = new FormData(form);
         const sid = form.dataset.subteam;
         DATA.roles[sid] = DATA.roles[sid] || [];
-        DATA.roles[sid].push({ id:uid(), name:fd.get('name'), role:fd.get('role') });
+        const member = { id:uid(), name:fd.get('name'), role:fd.get('role') };
+        const em = (fd.get('email')||'').trim();
+        if(em){ if(!EMAIL_RE.test(em)){ alertInline(form, 'That email doesn’t look right.'); return; } member.email = em; }
+        DATA.roles[sid].push(member);
         await saveKey(teamKey(KEYS.roles), DATA.roles);
+        render('roles');
+      });
+    });
+    document.querySelectorAll('[data-email-edit]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{ editingEmail = btn.dataset.emailEdit; render('roles'); });
+    });
+    document.querySelectorAll('[data-email-cancel]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{ editingEmail = null; render('roles'); });
+    });
+    document.querySelectorAll('[data-email-form]').forEach(f=>{
+      const inp = f.querySelector('input'); if(inp) inp.focus();
+      f.addEventListener('submit', async e=>{
+        e.preventDefault();
+        const [group, mid] = f.dataset.emailForm.split(':');
+        const em = (new FormData(f).get('email')||'').trim();
+        if(em && !EMAIL_RE.test(em)){ alertInline(f, 'That email doesn’t look right.'); return; }
+        const listRef = group === 'unassigned' ? DATA.unassigned : (DATA.roles[group]||[]);
+        const person = listRef.find(m=>m.id===mid);
+        if(!person) return;
+        if(em) person.email = em; else delete person.email;
+        if(group === 'unassigned') await saveUnassigned(); else await saveKey(teamKey(KEYS.roles), DATA.roles);
+        editingEmail = null;
         render('roles');
       });
     });
@@ -1011,7 +1225,10 @@ function attachHandlers(tab){
       addUnForm.addEventListener('submit', async e=>{
         e.preventDefault();
         const fd = new FormData(addUnForm);
-        DATA.unassigned.push({ id:uid(), name:fd.get('name'), notes:fd.get('notes')||'' });
+        const person = { id:uid(), name:fd.get('name'), notes:fd.get('notes')||'' };
+        const em = (fd.get('email')||'').trim();
+        if(em){ if(!EMAIL_RE.test(em)){ alertInline(addUnForm, 'That email doesn’t look right.'); return; } person.email = em; }
+        DATA.unassigned.push(person);
         await saveUnassigned();
         render('roles');
       });
@@ -1044,7 +1261,9 @@ function attachHandlers(tab){
         if(!person) return;
         DATA.unassigned = DATA.unassigned.filter(m=>m.id!==mid);
         DATA.roles[targetSubteam] = DATA.roles[targetSubteam] || [];
-        DATA.roles[targetSubteam].push({ id:person.id, name:person.name, role:person.notes || 'Member' });
+        const moved = { id:person.id, name:person.name, role:person.notes || 'Member' };
+        if(person.email) moved.email = person.email;
+        DATA.roles[targetSubteam].push(moved);
         await Promise.all([saveUnassigned(), saveKey(teamKey(KEYS.roles), DATA.roles)]);
         render('roles');
       });
@@ -1058,7 +1277,9 @@ function attachHandlers(tab){
         if(!person) return;
         DATA.roles[sid] = (DATA.roles[sid]||[]).filter(m=>m.id!==mid);
         if(target === '__unassigned__'){
-          DATA.unassigned.push({ id:person.id, name:person.name, notes:person.role||'' });
+          const back = { id:person.id, name:person.name, notes:person.role||'' };
+          if(person.email) back.email = person.email;
+          DATA.unassigned.push(back);
           await Promise.all([saveKey(teamKey(KEYS.roles), DATA.roles), saveUnassigned()]);
         } else {
           DATA.roles[target] = DATA.roles[target] || [];
@@ -1085,8 +1306,22 @@ function attachHandlers(tab){
           text:`New task assigned to ${assignee}: ${title}${t.due? ' (due '+fmtDate(t.due)+')' : ''}`
         });
         await saveKey(teamKey(KEYS.announcements), DATA.announcements);
+        await pushNotif({
+          kind:'assigned', taskId:t.id, to:[norm(assignee)], officers:true,
+          text:`New task for ${assignee}: ${title}${t.due? ' (due '+fmtDate(t.due)+')' : ''}${myName()? ' — assigned by '+myName() : ''}`
+        });
+        mailTask = t;
       }
       render('tasks');
+      if(mailTask) window.scrollTo({top:0, behavior:'smooth'});
+    });
+    const mailDismiss = document.getElementById('mailDismiss');
+    if(mailDismiss) mailDismiss.addEventListener('click', ()=>{ mailTask = null; render('tasks'); });
+    const mailCopy = document.getElementById('mailCopy');
+    if(mailCopy) mailCopy.addEventListener('click', async ()=>{
+      const ta = document.getElementById('mailText');
+      try{ await navigator.clipboard.writeText(ta.value); mailCopy.textContent = 'Copied'; }
+      catch(e){ ta.focus(); ta.select(); mailCopy.textContent = 'Press Ctrl/Cmd+C'; }
     });
     const filterSel = document.getElementById('taskFilter');
     filterSel.addEventListener('change', ()=> renderKanbanTasks(filterSel.value, myTasksFilter));
@@ -1188,10 +1423,25 @@ function attachTaskRowHandlers(){
       attachTaskRowHandlers();
     });
   });
+  document.querySelectorAll('[data-mail-task]').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      mailTask = DATA.tasks.find(t=>t.id===btn.dataset.mailTask) || null;
+      render('tasks');
+      window.scrollTo({top:0, behavior:'smooth'});
+    });
+  });
   document.querySelectorAll('[data-status-select]').forEach(sel=>{
     sel.addEventListener('change', async ()=>{
       const t = DATA.tasks.find(t=>t.id===sel.dataset.statusSelect);
-      if(t){ t.status = sel.value; await saveKey(teamKey(KEYS.tasks), DATA.tasks); }
+      if(t){
+        const was = t.status;
+        t.status = sel.value;
+        await saveKey(teamKey(KEYS.tasks), DATA.tasks);
+        if(sel.value === 'done' && was !== 'done'){
+          await pushNotif({ kind:'done', taskId:t.id, to:[], officers:true,
+            text:`Done: ${t.title}${t.assignee? ' ('+t.assignee+')' : ''}${myName()? ' — marked by '+myName() : ''}` });
+        }
+      }
       renderKanbanTasks(document.getElementById('taskFilter').value, myTasksFilter);
       attachTaskRowHandlers();
     });
@@ -1278,6 +1528,21 @@ document.querySelectorAll('.team-btn').forEach(btn=>{
     render(activeTab ? activeTab.dataset.tab : 'overview');
   });
 });
+
+/* ===================== WHO-AM-I + BELL ===================== */
+function alertInline(form, msg){
+  let el = form.querySelector('.warn');
+  if(!el){ el = document.createElement('div'); el.className = 'warn'; form.appendChild(el); }
+  el.textContent = msg;
+}
+document.getElementById('meSelect').addEventListener('change', e=>{
+  LS.set('dash:me', e.target.value);
+  renderMeSelect();
+  updateBell();
+});
+document.getElementById('bellBtn').addEventListener('click', openNotifs);
+document.getElementById('notifClose').addEventListener('click', ()=>{ document.getElementById('notifModal').style.display = 'none'; });
+document.getElementById('notifModal').addEventListener('click', e=>{ if(e.target.id === 'notifModal') e.target.style.display = 'none'; });
 
 /* ===================== INIT ===================== */
 (async function init(){
