@@ -313,7 +313,7 @@
   <div class="tb-right mono">
     <div class="tb-cell"><span class="label">Sheet</span><span class="val" id="sheetLabel">OVERVIEW</span></div>
     <div class="tb-cell"><span class="label">Date</span><span class="val" id="todayLabel">--</span></div>
-    <div class="tb-cell"><span class="label">Rev</span><span class="val">B</span></div>
+    <div class="tb-cell"><span class="label">Rev</span><span class="val">B.1</span></div>
   </div>
   <div class="tb-controls" style="display:flex; gap:10px; align-items:center;">
     <div class="team-toggle" id="teamToggle">
@@ -873,13 +873,38 @@ function emailLine(group, m){
   const key = group + ':' + m.id;
   if(editingEmail === key){
     return `<form class="email-edit" data-email-form="${escapeHtml(key)}">
-      <input type="email" name="email" value="${escapeHtml(m.email||'')}" placeholder="name@school.org">
+      <input type="email" name="email" value="${escapeHtml(m.email || emailFor(m.name) || '')}" placeholder="name@school.org">
       <button type="submit" class="small">Save</button>
       <button type="button" class="ghost small" data-email-cancel="1">Cancel</button>
     </form>`;
   }
-  return `<div>${m.email ? `<span class="m-email">${escapeHtml(m.email)}</span>` : '<span class="m-email missing">no email</span>'}
-    <button type="button" class="ghost small" data-email-edit="${escapeHtml(key)}" style="padding:1px 6px;margin-left:4px;">${m.email?'Edit':'Add'} email</button></div>`;
+  const shown = m.email || emailFor(m.name);  // same person listed in another group shares one email
+  return `<div>${shown ? `<span class="m-email">${escapeHtml(shown)}</span>` : '<span class="m-email missing">no email</span>'}
+    <button type="button" class="ghost small" data-email-edit="${escapeHtml(key)}" style="padding:1px 6px;margin-left:4px;">${shown?'Edit':'Add'} email</button></div>`;
+}
+
+// Apply one email to every listing of the same person (any group, either team, and the pool),
+// then save only the records that changed.
+async function setEmailEverywhere(name, em){
+  const n = norm(name);
+  const apply = m => {
+    if(norm(m.name) !== n) return false;
+    const before = m.email || '';
+    if(em) m.email = em; else delete m.email;
+    return before !== (em || '');
+  };
+  let poolChanged = false;
+  DATA.unassigned.forEach(m=>{ if(apply(m)) poolChanged = true; });
+  const saves = [];
+  TEAMS.forEach(t=>{
+    const roles = DATA.allTeamRoles && DATA.allTeamRoles[t.id];
+    if(!roles) return;
+    let changed = false;
+    SUBTEAMS.forEach(s=> (roles[s.id]||[]).forEach(m=>{ if(apply(m)) changed = true; }));
+    if(changed) saves.push(saveKey(t.id + ':' + KEYS.roles, roles));
+  });
+  if(poolChanged) saves.push(saveUnassigned());
+  await Promise.all(saves);
 }
 
 /* ===================== TASKS ===================== */
@@ -1206,8 +1231,7 @@ function attachHandlers(tab){
         const listRef = group === 'unassigned' ? DATA.unassigned : (DATA.roles[group]||[]);
         const person = listRef.find(m=>m.id===mid);
         if(!person) return;
-        if(em) person.email = em; else delete person.email;
-        if(group === 'unassigned') await saveUnassigned(); else await saveKey(teamKey(KEYS.roles), DATA.roles);
+        await setEmailEverywhere(person.name, em);
         editingEmail = null;
         render('roles');
       });
